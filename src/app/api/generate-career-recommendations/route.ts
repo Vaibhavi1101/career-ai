@@ -1,24 +1,22 @@
-import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+import { NextRequest, NextResponse } from "next/server";
+import { createAuthenticatedSupabase } from "@/lib/supabase-server";
 
 export async function POST(req: NextRequest) {
   try {
-    const { userId } = await req.json();
+    const auth = await createAuthenticatedSupabase(req);
 
-    if (!userId) {
+    if (!auth.user || !auth.supabase) {
       return NextResponse.json(
-        { error: "User ID is required." },
-        { status: 400 }
+        { error: auth.error || "Unauthorized." },
+        { status: 401 }
       );
     }
 
-    // FETCH USER PROFILE
+    const supabase = auth.supabase;
+    const userId = auth.user.id;
 
+    // The user ID comes from the verified token, never the request body.
     const { data: profile, error: profileError } = await supabase
       .from("profiles")
       .select("*")
@@ -26,238 +24,234 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (profileError || !profile) {
+      console.error("Profile fetch failed:", profileError);
+
       return NextResponse.json(
         { error: "Profile not found." },
         { status: 404 }
       );
     }
 
-    // FETCH ALL REPORTS
-
     const { data: reports, error: reportsError } = await supabase
       .from("reports")
-      .select("*")
+      .select("assessment_id, report")
       .eq("user_id", userId);
 
-    if (reportsError || !reports) {
+    if (reportsError) {
+      console.error("Reports fetch failed:", reportsError);
+
       return NextResponse.json(
-        { error: "No reports found." },
-        { status: 404 }
+        { error: "Could not fetch assessment reports." },
+        { status: 500 }
       );
     }
 
-    const frequency: Record<string, number> = {};
+    if (!reports?.length) {
+      return NextResponse.json(
+        { error: "Complete an assessment before generating recommendations." },
+        { status: 400 }
+      );
+    }
 
+    // Get assessment names so recommendations can show where they came from.
+    const assessmentIds = [
+      ...new Set(
+        reports
+          .map((report) => report.assessment_id)
+          .filter(Boolean)
+      ),
+    ];
+
+    const assessmentNames: Record<string, string> = {};
+
+    if (assessmentIds.length > 0) {
+      const { data: assessments, error: assessmentsError } = await supabase
+        .from("assessments")
+        .select("id, test_type, domain")
+        .in("id", assessmentIds);
+
+      if (assessmentsError) {
+        console.error("Assessment lookup failed:", assessmentsError);
+      } else {
+        for (const assessment of assessments || []) {
+          assessmentNames[assessment.id] =
+            assessment.test_type ||
+            assessment.domain ||
+            "Assessment";
+        }
+      }
+    }
+
+    const frequency: Record<string, number> = {};
     const recommendedBy: Record<string, string[]> = {};
 
     const strengths = new Set<string>();
     const growthAreas = new Set<string>();
-    const certifications = new Set<string>();
-    const exams = new Set<string>();
-
     const workStyles: string[] = [];
     const personalitySummaries: string[] = [];
 
     for (const report of reports) {
       const data = report.report;
 
-      if (!data) continue;
+      if (!data || typeof data !== "object") continue;
 
       const assessmentName =
-        report.assessment_name ||
-        report.title ||
-        "Assessment";
+        assessmentNames[report.assessment_id] || "Assessment";
 
-      // CAREER MATCHES
+      // Count each career once per assessment report.
+      if (Array.isArray(data.careerMatches)) {
+        const careersInThisReport = new Set<string>();
 
-      if (
-        Array.isArray(data.careerMatches)
-      ) {
-        for (const career of data.careerMatches) {
-          frequency[career] =
-            (frequency[career] || 0) + 1;
+        for (const item of data.careerMatches) {
+          if (typeof item !== "string") continue;
+
+          const career = item.trim();
+          if (!career) continue;
+
+          careersInThisReport.add(career);
+        }
+
+        for (const career of careersInThisReport) {
+          frequency[career] = (frequency[career] || 0) + 1;
 
           if (!recommendedBy[career]) {
             recommendedBy[career] = [];
           }
 
-          if (
-            !recommendedBy[
-              career
-            ].includes(assessmentName)
-          ) {
-            recommendedBy[
-              career
-            ].push(assessmentName);
+          if (!recommendedBy[career].includes(assessmentName)) {
+            recommendedBy[career].push(assessmentName);
           }
         }
       }
 
-      // STRENGTHS
-
-      if (
-        Array.isArray(data.strengths)
-      ) {
-        data.strengths.forEach((item: string) =>
-          strengths.add(item)
-        );
+      if (Array.isArray(data.strengths)) {
+        data.strengths.forEach((item: unknown) => {
+          if (typeof item === "string" && item.trim()) {
+            strengths.add(item.trim());
+          }
+        });
       }
 
-      // GROWTH AREAS
-
-      if (
-        Array.isArray(data.growthAreas)
-      ) {
-        data.growthAreas.forEach((item: string) =>
-          growthAreas.add(item)
-        );
+      if (Array.isArray(data.growthAreas)) {
+        data.growthAreas.forEach((item: unknown) => {
+          if (typeof item === "string" && item.trim()) {
+            growthAreas.add(item.trim());
+          }
+        });
       }
 
-      // CERTIFICATIONS
-
-      if (
-        Array.isArray(data.certifications)
-      ) {
-        data.certifications.forEach((item: string) =>
-          certifications.add(item)
-        );
-      }
-
-      // EXAMS
-
-      if (
-        Array.isArray(data.exams)
-      ) {
-        data.exams.forEach((item: string) =>
-          exams.add(item)
-        );
-      }
-
-      // WORK STYLE
-
-      if (data.workStyle) {
+      if (typeof data.workStyle === "string" && data.workStyle.trim()) {
         workStyles.push(data.workStyle);
       }
 
-      // PERSONALITY SUMMARY
-
       if (
-        data.personalitySummary
+        typeof data.personalitySummary === "string" &&
+        data.personalitySummary.trim()
       ) {
-        personalitySummaries.push(
-          data.personalitySummary
-        );
+        personalitySummaries.push(data.personalitySummary);
       }
     }
 
-    // SORT CAREERS
+    const sortedCareers = Object.entries(frequency)
+      .sort((a, b) => b[1] - a[1])
+      .map(([career, count]) => ({
+        career,
+        frequency: count,
+        recommendedBy: recommendedBy[career],
+      }));
 
-    const sortedCareers =
-      Object.entries(frequency)
-        .sort(
-          (a, b) =>
-            b[1] - a[1]
-        )
-        .map(([career, count]) => ({
-          career,
-          frequency: count,
-          recommendedBy:
-            recommendedBy[career],
-        }));
-
-    // BUILD AI PROMPT
+    if (sortedCareers.length === 0) {
+      return NextResponse.json(
+        { error: "Your reports do not contain career matches yet." },
+        { status: 400 }
+      );
+    }
 
     const prompt = `
 You are CareerAI.
 
-You are given a user's complete assessment history.
+You are given a user's assessment history.
 
-Your job is to rank ONLY the careers provided.
+Rank ONLY the careers provided below.
+Do not invent new careers.
+Use assessment frequency as one signal, not as proof of suitability.
+Treat confidence as a heuristic ranking score, not a scientifically calibrated probability.
 
-DO NOT invent new careers.
-
-The career frequency represents how many different assessments recommended each career.
-
-Use the user's profile, strengths, work style, growth areas and overall summary to intelligently rank these careers.
-
-User Profile
+USER PROFILE
 
 Overall Summary:
-${profile.overall_summary}
+${profile.overall_summary || "Not available"}
 
 Grade:
-${profile.grade}
+${profile.grade || "Not available"}
 
 Stream:
-${profile.stream}
+${profile.stream || "Not available"}
 
 Career Goal:
-${profile.career_goal}
+${profile.career_goal || "Not available"}
 
 Bio:
-${profile.bio}
+${profile.bio || "Not available"}
 
 Strengths:
-${[
-  ...strengths,
-].join(", ")}
+${[...strengths].join(", ")}
 
 Growth Areas:
-${[
-  ...growthAreas,
-].join(", ")}
+${[...growthAreas].join(", ")}
 
-Work Style:
+Work Styles:
 ${workStyles.join("\n")}
 
 Personality Summaries:
 ${personalitySummaries.join("\n")}
 
 Career Frequencies:
+${JSON.stringify(sortedCareers, null, 2)}
 
-${JSON.stringify(
-      sortedCareers,
-      null,
-      2
-    )}
-
-Return ONLY valid JSON.
-
-Format:
+Return ONLY valid JSON in this format:
 
 {
-  "recommendations":[
+  "recommendations": [
     {
-      "career":"Software Engineer",
-      "confidence":96,
-      "recommendedBy":["Interest","Skills"],
-      "reason":"..."
+      "career": "Software Engineer",
+      "confidence": 85,
+      "recommendedBy": ["Interest Assessment", "Skills Assessment"],
+      "reason": "A clear explanation based on the supplied evidence."
     }
   ]
 }
+
+Include only careers from the supplied career list.
+The confidence value must be a number from 0 to 100.
 `;
+
+    const apiKey = process.env.OPENROUTER_API_KEY;
+
+    if (!apiKey) {
+      return NextResponse.json(
+        { error: "AI service is not configured." },
+        { status: 500 }
+      );
+    }
+
     const response = await fetch(
       "https://openrouter.ai/api/v1/chat/completions",
       {
         method: "POST",
-
         headers: {
-          Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
+          Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
         },
-
         body: JSON.stringify({
-          model: "openai/gpt-3.5-turbo",
-
-          response_format: {
-            type: "json_object",
-          },
-
+          model:process.env.OPENROUTER_MODEL || "deepseek/deepseek-flash-latest",
+          max_tokens: 4000,
+          response_format: { type: "json_object" },
           messages: [
             {
               role: "system",
               content:
-                "You are an expert AI Career Counselor. Always return valid JSON only.",
+                "You are an expert AI career counselor. Return valid JSON only.",
             },
             {
               role: "user",
@@ -269,90 +263,84 @@ Format:
     );
 
     if (!response.ok) {
-      const error = await response.text();
-
-      console.error(error);
+      const errorText = await response.text();
+      console.error("OpenRouter error:", errorText);
 
       return NextResponse.json(
-        {
-          error: "Failed to generate recommendations.",
-        },
-        {
-          status: 500,
-        }
+        { error: "Failed to generate recommendations." },
+        { status: 502 }
       );
     }
 
-    const completion =
-      await response.json();
+    const completion = await response.json();
+    const content = completion.choices?.[0]?.message?.content;
 
-    console.log(completion);
+    if (typeof content !== "string" || !content.trim()) {
+      console.error("OpenRouter returned empty recommendation content:", {
+        model: completion?.model,
+        finishReason: completion?.choices?.[0]?.finish_reason,
+        usage: completion?.usage,
+        refusal: completion?.choices?.[0]?.message?.refusal,
+      });
 
-    const content =
-      completion.choices?.[0]?.message
-        ?.content;
-
-    if (!content) {
       return NextResponse.json(
-        {
-          error:
-            "No recommendations returned.",
-        },
-        {
-          status: 500,
-        }
+        { error: "The AI did not return recommendations. Please try again." },
+        { status: 502 }
       );
     }
 
-    let recommendations;
+    let parsed: { recommendations?: unknown };
 
     try {
-      recommendations =
-        JSON.parse(content);
-    } catch (err) {
-      console.error(err);
-
+      parsed = JSON.parse(content);
+    } catch {
       return NextResponse.json(
-        {
-          error:
-            "Invalid AI response.",
-        },
-        {
-          status: 500,
-        }
+        { error: "The AI returned invalid JSON." },
+        { status: 502 }
       );
     }
 
-    if (
-      !recommendations.recommendations
-    ) {
+    if (!Array.isArray(parsed.recommendations)) {
       return NextResponse.json(
-        {
-          error:
-            "Recommendations missing.",
-        },
-        {
-          status: 500,
-        }
+        { error: "Recommendations are missing or invalid." },
+        { status: 502 }
       );
     }
 
-    return NextResponse.json({
-      recommendations:
-        recommendations.recommendations,
-    });
+    // Do not allow the AI to introduce careers that were not in the source reports.
+    const allowedCareers = new Set(
+      sortedCareers.map((item) => item.career)
+    );
 
-  } catch (err) {
-    console.error(err);
+    const recommendations = parsed.recommendations
+      .filter(
+        (item: any) =>
+          item &&
+          typeof item.career === "string" &&
+          allowedCareers.has(item.career)
+      )
+      .map((item: any) => ({
+        career: item.career,
+        confidence:
+          typeof item.confidence === "number"
+            ? Math.max(0, Math.min(100, item.confidence))
+            : 0,
+        recommendedBy: Array.isArray(item.recommendedBy)
+          ? item.recommendedBy.filter(
+              (name: unknown) => typeof name === "string"
+            )
+          : recommendedBy[item.career] || [],
+        reason:
+          typeof item.reason === "string" ? item.reason : "",
+      }));
+
+    return NextResponse.json({ recommendations });
+  } catch (error) {
+    console.error("Career recommendations error:", error);
 
     return NextResponse.json(
-      {
-        error:
-          "Internal Server Error",
-      },
-      {
-        status: 500,
-      }
+      { error: "Internal server error." },
+      { status: 500 }
     );
   }
 }

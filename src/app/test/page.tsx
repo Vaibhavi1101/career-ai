@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { supabase } from "@/lib/supabase";
@@ -17,17 +17,20 @@ import {
   Sparkles,
 } from "lucide-react";
 
-export default function TestPage() {
+function TestContent() {
 
   const router = useRouter();
 
   const searchParams = useSearchParams();
 
-  const type =
-    searchParams.get("type") || "personality";
+  const requestedType = searchParams.get("type");
 
-  const test =
-    tests[type as keyof typeof tests];
+  const type =
+    requestedType && requestedType in tests
+      ? (requestedType as keyof typeof tests)
+      : "personality";
+
+  const test = tests[type];
 
   const questions =
     test.questions;
@@ -385,4 +388,20 @@ export default function TestPage() {
 
   );
 
+}
+
+export default function TestPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-[#f5f5f7]">
+          <p className="text-xl font-semibold text-zinc-700">
+            Loading your assessment...
+          </p>
+        </div>
+      }
+    >
+      <TestContent />
+    </Suspense>
+  );
 }

@@ -1,14 +1,11 @@
 "use client";
+
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-
 import Navbar from "@/components/layout/navbar";
 import Footer from "@/components/layout/footer";
-
-import { useEffect, useState } from "react";
-
+import { Suspense, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
-
 import {
   Brain,
   Sparkles,
@@ -18,364 +15,483 @@ import {
   CheckCircle2,
   GraduationCap,
   BookOpen,
-  BadgeCheck,
 } from "lucide-react";
 
+type AssessmentRecord = {
+  id: string;
+  user_id: string;
+  domain: string;
+  test_type: string;
+  answers: unknown;
+  traits: string[];
+  created_at: string;
+};
 
-export default function ResultsPage() {
+type AssessmentReport = {
+  personalitySummary?: string;
+  strengths?: string[];
+  careerMatches?: string[];
+  growthAreas?: string[];
+  workStyle?: string;
+  certifications?: string[];
+  exams?: string[];
+};
 
-  const [assessment, setAssessment] =
-    useState<any>(null);
+async function readJsonResponse(response: Response, action: string) {
+  const payload = await response.json().catch(() => null);
 
-  const [loading, setLoading] =
-    useState(true);
+  if (!response.ok) {
+    throw new Error(
+      payload?.error || payload?.message || `${action} failed (${response.status}).`
+    );
+  }
 
-  const [aiReport, setAiReport] =
-    useState<any>(null);
+  if (!payload || typeof payload !== "object") {
+    throw new Error(`${action} returned an invalid response.`);
+  }
 
-  const [generated, setGenerated] =
-    useState(false);
+  return payload;
+}
 
-  const searchParams =
-    useSearchParams();
+function ResultsContent() {
+  const startedRuns = useRef(new Set<string>());
+  const [retryCount, setRetryCount] = useState(0);
+  const [assessment, setAssessment] = useState<AssessmentRecord | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [aiReport, setAiReport] = useState<AssessmentReport | null>(null);
+  const [errorMessage, setErrorMessage] = useState("");
 
-  const reportId =
-    searchParams.get("id");
+  const searchParams = useSearchParams();
+  const reportId = searchParams.get("id");
 
   useEffect(() => {
+    const runKey = reportId ?? "latest-or-pending";
 
-    const fetchAssessment = async () => {
+    if (startedRuns.current.has(runKey)) {
+      return;
+    }
 
-      if (generated) return;
+    startedRuns.current.add(runKey);
 
-      const pendingAssessment =
-        localStorage.getItem(
-          "pendingAssessment"
+    
+    const updateAggregatedProfile = async (userId: string) => {
+      // Load the current profile to determine which data needs generating.
+      const { data: currentProfile, error: currentProfileError } = await supabase
+        .from("profiles")
+        .select("overall_summary, career_recommendations")
+        .eq("id", userId)
+        .single();
+
+      if (currentProfileError || !currentProfile) {
+        console.error(
+          "Could not load profile for aggregation:",
+          currentProfileError
         );
-
-      const { data: authData } =
-        await supabase.auth.getUser();
-
-      const user = authData.user;
-
-      if (generated) return;
-
-      if (!user) {
-
-        setLoading(false);
-
-        return;
-
-      }
-
-      // VIEW HISTORICAL REPORT
-      if (reportId) {
-
-        const {
-          data: reportRecord,
-          error: reportError,
-        } = await supabase
-          .from("reports")
-          .select("*")
-          .eq("id", reportId)
-          .single();
-
-        if (
-          reportError ||
-          !reportRecord
-        ) {
-
-          setLoading(false);
-          return;
-        }
-
-        const {
-          data: assessmentData,
-        } = await supabase
-          .from("assessments")
-          .select("*")
-          .eq(
-            "id",
-            reportRecord.assessment_id
-          )
-          .single();
-
-        setAssessment(
-          assessmentData
-        );
-
-        setAiReport(
-          reportRecord.report
-        );
-
-        setLoading(false);
         return;
       }
 
-      if (pendingAssessment) {
+      const needsOverallSummary =
+        !currentProfile.overall_summary?.trim();
 
-        const parsedPending =
-          JSON.parse(
-            pendingAssessment
-          );
+      const hasCareerRecommendations =
+        Array.isArray(currentProfile.career_recommendations) &&
+        currentProfile.career_recommendations.length > 0;
 
-        const response =
-          await fetch(
-            "/api/generate-report",
+      // Fetch all saved reports belonging to this user.
+      const { data: reports, error: reportsError } = await supabase
+        .from("reports")
+        .select("report")
+        .eq("user_id", userId);
+
+      if (reportsError) {
+        console.error(
+          "Could not load reports for profile aggregation:",
+          reportsError
+        );
+        return;
+      }
+
+      const summaries = (reports || [])
+        .map(
+          (item: { report: AssessmentReport | null }) =>
+            item.report?.personalitySummary
+        )
+        .filter(
+          (summary): summary is string =>
+            typeof summary === "string" && Boolean(summary.trim())
+        );
+
+      // Generate the overall summary only when it is missing.
+      if (summaries.length > 0 && needsOverallSummary) {
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+
+          if (!session?.access_token || session.user.id !== userId) {
+            throw new Error("Your session has expired. Please log in again.");
+          }
+
+          const overallResponse = await fetch(
+            "/api/generate-overall-profile",
             {
               method: "POST",
-
               headers: {
-                "Content-Type":
-                  "application/json",
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${session.access_token}`,
               },
-              body: JSON.stringify({
-
-                answers:
-                  parsedPending.answers,
-
-                domain:
-                  parsedPending.domain,
-
-                traits:
-                  parsedPending.traits,
-
-                testType:
-                  parsedPending.testType,
-
-              }),
+              body: JSON.stringify({}),
             }
           );
 
-        const aiData =
-          await response.json();
+          const overallData = await readJsonResponse(
+            overallResponse,
+            "Overall profile generation"
+          );
 
-        setAiReport(aiData);
+          if (
+            typeof overallData.summary === "string" &&
+            overallData.summary.trim()
+          ) {
+            const { error: profileError } = await supabase
+              .from("profiles")
+              .update({ overall_summary: overallData.summary })
+              .eq("id", userId);
 
-        setAssessment({
-        domain:
-          parsedPending.domain,
-
-        traits:
-          parsedPending.traits,
-
-        created_at:
-          new Date(),
-      });
-
-        await supabase
-          .from("assessments")
-          .insert([
-            {
-              user_id: user.id,
-
-              domain:
-                parsedPending.domain,
-
-              test_type:
-                parsedPending.testType,
-
-              answers:
-                parsedPending.answers,
-
-              traits:
-                parsedPending.traits,
-            },
-          ]);
-
-        localStorage.removeItem(
-          "pendingAssessment"
-        );
-
-        setLoading(false);
-        setGenerated(true);
-        return;
+            if (profileError) {
+              console.error(
+                "Could not save overall profile:",
+                profileError
+              );
+            }
+          }
+        } catch (aggregationError) {
+          console.error(
+            "Overall profile update failed:",
+            aggregationError
+          );
+        }
       }
 
-      const { data, error } =
-        await supabase
+      // Generate career recommendations independently of the overall summary.
+      if (!hasCareerRecommendations) {
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+
+          if (!session?.access_token || session.user.id !== userId) {
+            throw new Error("Your session has expired. Please log in again.");
+          }
+
+          const careerResponse = await fetch(
+            "/api/generate-career-recommendations",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${session.access_token}`,
+              },
+              body: JSON.stringify({}),
+            }
+          );
+
+          const careerData = await readJsonResponse(
+            careerResponse,
+            "Career recommendation generation"
+          );
+
+          if (
+            !Array.isArray(careerData.recommendations) ||
+            careerData.recommendations.length === 0
+          ) {
+            throw new Error("No career recommendations were returned.");
+          }
+
+          const { error: recommendationError } = await supabase
+            .from("profiles")
+            .update({
+              career_recommendations: careerData.recommendations,
+            })
+            .eq("id", userId);
+
+          if (recommendationError) {
+            console.error(
+              "Could not save career recommendations:",
+              recommendationError
+            );
+          }
+        } catch (recommendationError) {
+          console.error(
+            "Career recommendation update failed:",
+            recommendationError
+          );
+        }
+      }
+    };
+
+
+    const generateAndSaveReport = async (
+      userId: string,
+      assessmentRecord: AssessmentRecord
+    ) => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!session?.access_token || session.user.id !== userId) {
+        throw new Error("Your session has expired. Please log in again.");
+      }
+
+      const response = await fetch("/api/generate-report", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          answers: assessmentRecord.answers,
+          domain: assessmentRecord.domain,
+          traits: assessmentRecord.traits,
+          testType: assessmentRecord.test_type,
+        }),
+      });
+
+      const reportData = await readJsonResponse(response, "Assessment report generation");
+
+      if (
+        !reportData ||
+        typeof reportData !== "object" ||
+        typeof reportData.personalitySummary !== "string" ||
+        !Array.isArray(reportData.careerMatches)
+      ) {
+        throw new Error("The AI returned an incomplete assessment report. Please try again.");
+      }
+      
+      let savedReport: any = null;
+
+      const { data: insertedReport, error: saveError } = await supabase
+        .from("reports")
+        .insert({
+          user_id: userId,
+          assessment_id: assessmentRecord.id,
+          report: reportData,
+        })
+        .select("*")
+        .single();
+
+      if (saveError?.code === "23505") {
+        // Another request already saved this assessment's report.
+        const { data: existingReport, error: lookupError } = await supabase
+          .from("reports")
+          .select("*")
+          .eq("assessment_id", assessmentRecord.id)
+          .eq("user_id", userId)
+          .single();
+
+        if (lookupError || !existingReport) {
+          throw new Error(
+            "A report already exists, but we couldn't retrieve it. Please refresh the page."
+          );
+        }
+
+        savedReport = existingReport;
+      } else if (saveError || !insertedReport) {
+        console.error("Report save failed:", saveError);
+
+        throw new Error(
+          saveError?.message || "Could not save your assessment report."
+        );
+      } else {
+        savedReport = insertedReport;
+      }
+
+      setAssessment(assessmentRecord);
+      setAiReport(savedReport.report as AssessmentReport);
+
+      await updateAggregatedProfile(userId);
+
+    };
+
+    const fetchAssessment = async () => {
+      setLoading(true);
+      setErrorMessage("");
+
+      try {
+        const { data: authData, error: authError } = await supabase.auth.getUser();
+        if (authError) throw authError;
+
+        const user = authData.user;
+
+        if (!user) {
+          throw new Error("Please log in to view or generate your assessment report.");
+        }
+
+        // Historical reports are display-only: never regenerate or overwrite them.
+        if (reportId) {
+          const { data: reportRecord, error: reportError } = await supabase
+            .from("reports")
+            .select("*")
+            .eq("id", reportId)
+            .eq("user_id", user.id)
+            .single();
+
+          if (reportError || !reportRecord) {
+            throw new Error("We couldn't find that report in your account.");
+          }
+
+          const { data: assessmentRecord, error: assessmentError } = await supabase
+            .from("assessments")
+            .select("*")
+            .eq("id", reportRecord.assessment_id)
+            .eq("user_id", user.id)
+            .single();
+
+          if (assessmentError || !assessmentRecord) {
+            throw new Error("The assessment linked to this report could not be found.");
+          }
+
+          setAssessment(assessmentRecord as AssessmentRecord);
+          setAiReport(reportRecord.report as AssessmentReport);
+          await updateAggregatedProfile(user.id);
+          return;
+        }
+
+        const pendingValue = localStorage.getItem("pendingAssessment");
+
+        if (pendingValue) {
+          let pending: {
+            answers: unknown;
+            traits: string[];
+            domain: string;
+            testType: string;
+            assessmentId?: string;
+          };
+
+          try {
+            pending = JSON.parse(pendingValue);
+          } catch {
+            localStorage.removeItem("pendingAssessment");
+            throw new Error("Your saved assessment data is invalid. Please retake the assessment.");
+          }
+
+          if (
+            !pending.answers ||
+            !Array.isArray(pending.traits) ||
+            !pending.domain ||
+            !pending.testType
+          ) {
+            throw new Error("Your saved assessment is incomplete. Please retake the assessment.");
+          }
+
+          let assessmentRecord: AssessmentRecord | null = null;
+
+          // Persist the assessment ID in localStorage before creating the report.
+          // If report generation fails, a retry reuses the same assessment.
+          if (pending.assessmentId) {
+            const { data, error: lookupError } = await supabase
+              .from("assessments")
+              .select("*")
+              .eq("id", pending.assessmentId)
+              .eq("user_id", user.id)
+              .single();
+
+            if (!lookupError && data) assessmentRecord = data as AssessmentRecord;
+          }
+
+          if (!assessmentRecord) {
+            const { data, error: insertError } = await supabase
+              .from("assessments")
+              .insert({
+                user_id: user.id,
+                domain: pending.domain,
+                test_type: pending.testType,
+                answers: pending.answers,
+                traits: pending.traits,
+              })
+              .select("*")
+              .single();
+
+            if (insertError || !data) {
+              throw new Error(insertError?.message || "Could not save your assessment.");
+            }
+
+            assessmentRecord = data as AssessmentRecord;
+            pending.assessmentId = assessmentRecord.id;
+            localStorage.setItem("pendingAssessment", JSON.stringify(pending));
+          }
+
+          const { data: existingReport, error: existingReportError } = await supabase
+            .from("reports")
+            .select("*")
+            .eq("assessment_id", assessmentRecord.id)
+            .eq("user_id", user.id)
+            .maybeSingle();
+
+          if (existingReportError) throw existingReportError;
+
+          if (existingReport) {
+            setAssessment(assessmentRecord);
+            setAiReport(existingReport.report as AssessmentReport);
+            await updateAggregatedProfile(user.id);
+          } else {
+            await generateAndSaveReport(user.id, assessmentRecord);
+          }
+
+          localStorage.removeItem("pendingAssessment");
+          return;
+        }
+
+        // Normal signed-in assessment flow: the assessment was saved by /test.
+        const { data: latestAssessment, error: assessmentError } = await supabase
           .from("assessments")
           .select("*")
           .eq("user_id", user.id)
-          .order("created_at", {
-            ascending: false,
-          })
+          .order("created_at", { ascending: false })
           .limit(1)
-          .single();
-
-      if (error || !data) {
-
-        setLoading(false);
-
-        return;
-
-      }
-      
-      const { data: existingReport } =
-        await supabase
-          .from("reports")
-          .select("*")
-          .eq("assessment_id", data.id)
           .maybeSingle();
 
-      if (existingReport) {
+        if (assessmentError) throw assessmentError;
+        if (!latestAssessment) {
+          throw new Error("No completed assessment was found. Please take an assessment first.");
+        }
 
-        setAiReport(existingReport.report);
+        const assessmentRecord = latestAssessment as AssessmentRecord;
+        const { data: existingReport, error: existingReportError } = await supabase
+          .from("reports")
+          .select("*")
+          .eq("assessment_id", assessmentRecord.id)
+          .eq("user_id", user.id)
+          .maybeSingle();
 
+        if (existingReportError) throw existingReportError;
+
+        if (existingReport) {
+          setAssessment(assessmentRecord);
+          setAiReport(existingReport.report as AssessmentReport);
+          await updateAggregatedProfile(user.id);
+        } else {
+          await generateAndSaveReport(user.id, assessmentRecord);
+        }
+      } catch (fetchError) {
+        console.error("Results page error:", fetchError);
+
+        startedRuns.current.delete(runKey);
+
+        setErrorMessage(
+          fetchError instanceof Error
+            ? fetchError.message
+            : "Something went wrong while preparing your report."
+        );
+
+      } finally {
         setLoading(false);
-        return;
       }
-
-      setAssessment(data);
-
-
-      // AI REPORT GENERATION
-      const response = await fetch(
-        "/api/generate-report",
-        {
-          method: "POST",
-
-          headers: {
-            "Content-Type": "application/json",
-          },
-
-          body: JSON.stringify({
-            answers: data.answers,
-            domain: data.domain,
-            traits: data.traits,
-            testType: data.test_type,
-          }),
-        }
-      );
-
-      const reportData =
-        await response.json();
-
-      try {
-
-        setAiReport(reportData);
-
-        const { data: existingReport } =
-          await supabase
-            .from("reports")
-            .select("*")
-            .eq("assessment_id", data.id)
-            .single();
-
-        if (!existingReport) {
-
-          await supabase
-            .from("reports")
-            .insert([
-              {
-                user_id: user.id,
-                assessment_id: data.id,
-                report: reportData,
-              },
-            ]);
-
-          // GET ALL REPORTS
-
-          const { data: allReports } =
-            await supabase
-              .from("reports")
-              .select("report")
-              .eq("user_id", user.id);
-
-          const summaries =
-            allReports
-              ?.map(
-                (r: any) =>
-                  r.report?.personalitySummary
-              )
-              .filter(Boolean) || [];
-
-          // GENERATE OVERALL PROFILE
-
-          const overallResponse =
-            await fetch(
-              "/api/generate-overall-profile",
-              {
-                method: "POST",
-
-                headers: {
-                  "Content-Type":
-                    "application/json",
-                },
-
-                body: JSON.stringify({
-                  summaries,
-                }),
-              }
-            );
-
-          const overallData =
-            await overallResponse.json();
-
-          // SAVE TO PROFILE
-
-          const { data: updatedProfile, error: profileError } =
-            await supabase
-              .from("profiles")
-              .update({
-                overall_summary:
-                  overallData.summary,
-              })
-              .eq("id", user.id)
-              .select();
-
-            const careerResponse = await fetch(
-              "/api/generate-career-recommendations",
-              {
-                method: "POST",
-
-                headers: {
-                  "Content-Type": "application/json",
-                },
-
-                body: JSON.stringify({
-                  userId: user.id,
-                }),
-              }
-            );
-
-            const careerData = await careerResponse.json();
-
-            const {
-              error: recommendationError,
-            } = await supabase
-              .from("profiles")
-              .update({
-                career_recommendations:
-                  careerData.recommendations,
-              })
-              .eq("id", user.id);
-
-            console.log(
-              "CAREER RECOMMENDATION ERROR:",
-              recommendationError
-            );
-
-          console.log("PROFILE UPDATE:", updatedProfile);
-          console.log("PROFILE ERROR:", profileError);
-        }
-
-        setGenerated(true);
-
-      } catch (err) {
-
-        console.log(err);
-
-      }
-
-      setLoading(false);
-
     };
 
     fetchAssessment();
 
-  }, [reportId]);
-
+  }, [reportId, retryCount]);
 
   if (loading) {
 
@@ -391,6 +507,54 @@ export default function ResultsPage() {
 
     );
 
+  }
+
+  
+  if (errorMessage) {
+    return (
+      <>
+        <Navbar />
+
+        <main className="min-h-screen bg-[#f5f5f7] flex items-center justify-center px-6 py-16">
+          <div className="max-w-xl w-full bg-white rounded-3xl border border-zinc-200 shadow-xl p-10 text-center">
+            <div className="w-16 h-16 mx-auto rounded-full bg-red-100 flex items-center justify-center">
+              <Target className="w-8 h-8 text-red-600" />
+            </div>
+
+            <h1 className="text-3xl font-bold text-zinc-900 mt-6">
+              Unable to Prepare Your Report
+            </h1>
+
+            <p className="text-zinc-600 mt-4 leading-relaxed">
+              {errorMessage}
+            </p>
+
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMessage("");
+                setLoading(true);
+                setRetryCount((count) => count + 1);
+              }}
+              className="mt-8 px-8 py-4 rounded-xl bg-indigo-600 text-white font-semibold hover:bg-indigo-700 transition"
+            >
+              Try Again
+            </button>
+
+            <div className="mt-4">
+              <Link
+                href="/dashboard"
+                className="text-indigo-600 font-medium hover:underline"
+              >
+                Return to Dashboard
+              </Link>
+            </div>
+          </div>
+        </main>
+
+        <Footer />
+      </>
+    );
   }
 
 
@@ -442,9 +606,7 @@ export default function ResultsPage() {
 
               Assessment completed on {" "}
 
-              {new Date(
-                assessment?.created_at
-              ).toLocaleDateString()}
+              {assessment?.created_at ? new Date(assessment.created_at).toLocaleDateString() : "—"}
 
             </p>
 
@@ -798,54 +960,6 @@ export default function ResultsPage() {
           </div>
 
 
-          {/* ROADMAP */}
-          <div className="mt-16 bg-white rounded-[40px] border border-zinc-200 shadow-xl p-8 md:p-12">
-
-            <div className="flex items-center gap-3 text-indigo-600 font-semibold">
-
-              <BookOpen className="w-5 h-5" />
-
-              <span>Personalized Growth Roadmap</span>
-
-            </div>
-
-
-            <div className="space-y-6 mt-10">
-
-              {aiReport?.roadmap?.map(
-                (
-                  step: string,
-                  index: number
-                ) => (
-
-                  <div
-                    key={index}
-                    className="flex items-start gap-5 bg-indigo-50 rounded-2xl px-6 py-5"
-                  >
-
-                    <div className="w-10 h-10 rounded-full bg-indigo-600 text-white flex items-center justify-center font-bold shrink-0">
-
-                      {index + 1}
-
-                    </div>
-
-
-                    <p className="text-zinc-700 text-lg leading-relaxed">
-
-                      {step}
-
-                    </p>
-
-                  </div>
-
-                )
-              )}
-
-            </div>
-
-          </div>
-
-
           {/* CTA */}
           <div className="mt-20 text-center bg-gradient-to-r from-indigo-600 to-violet-600 rounded-[40px] p-10 md:p-16 text-white shadow-2xl">
 
@@ -891,5 +1005,21 @@ export default function ResultsPage() {
 
       <Footer />
     </>
+  );
+}
+
+export default function ResultsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-[#f5f5f7]">
+          <p className="text-xl font-bold text-zinc-800">
+            Loading your career report...
+          </p>
+        </div>
+      }
+    >
+      <ResultsContent />
+    </Suspense>
   );
 }
