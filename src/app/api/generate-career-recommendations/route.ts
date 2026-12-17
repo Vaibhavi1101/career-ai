@@ -82,8 +82,18 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const frequency: Record<string, number> = {};
-    const recommendedBy: Record<string, string[]> = {};
+    // Normalize career names so capitalization differences do not
+    // create duplicate recommendations.
+    const careerKey = (career: string) => career.trim().toLowerCase();
+
+    const careerData = new Map<
+      string,
+      {
+        career: string;
+        frequency: number;
+        recommendedBy: string[];
+      }
+    >();
 
     const strengths = new Set<string>();
     const growthAreas = new Set<string>();
@@ -98,9 +108,9 @@ export async function POST(req: NextRequest) {
       const assessmentName =
         assessmentNames[report.assessment_id] || "Assessment";
 
-      // Count each career once per assessment report.
+      // Count each unique career once per assessment report.
       if (Array.isArray(data.careerMatches)) {
-        const careersInThisReport = new Set<string>();
+        const careersInThisReport = new Map<string, string>();
 
         for (const item of data.careerMatches) {
           if (typeof item !== "string") continue;
@@ -108,18 +118,28 @@ export async function POST(req: NextRequest) {
           const career = item.trim();
           if (!career) continue;
 
-          careersInThisReport.add(career);
+          const key = careerKey(career);
+
+          if (!careersInThisReport.has(key)) {
+            careersInThisReport.set(key, career);
+          }
         }
 
-        for (const career of careersInThisReport) {
-          frequency[career] = (frequency[career] || 0) + 1;
+        for (const [key, career] of careersInThisReport) {
+          const existing = careerData.get(key);
 
-          if (!recommendedBy[career]) {
-            recommendedBy[career] = [];
-          }
+          if (existing) {
+            existing.frequency += 1;
 
-          if (!recommendedBy[career].includes(assessmentName)) {
-            recommendedBy[career].push(assessmentName);
+            if (!existing.recommendedBy.includes(assessmentName)) {
+              existing.recommendedBy.push(assessmentName);
+            }
+          } else {
+            careerData.set(key, {
+              career,
+              frequency: 1,
+              recommendedBy: [assessmentName],
+            });
           }
         }
       }
@@ -152,13 +172,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const sortedCareers = Object.entries(frequency)
-      .sort((a, b) => b[1] - a[1])
-      .map(([career, count]) => ({
-        career,
-        frequency: count,
-        recommendedBy: recommendedBy[career],
-      }));
+    const sortedCareers = Array.from(careerData.values())
+      .sort((a, b) => b.frequency - a.frequency);
 
     if (sortedCareers.length === 0) {
       return NextResponse.json(
@@ -307,32 +322,70 @@ The confidence value must be a number from 0 to 100.
       );
     }
 
-    // Do not allow the AI to introduce careers that were not in the source reports.
-    const allowedCareers = new Set(
-      sortedCareers.map((item) => item.career)
+    
+    // Match AI recommendations against the complete source career list.
+    // This prevents the AI from introducing unrelated careers.
+    const allowedCareers = new Map(
+      sortedCareers.map((item) => [
+        careerKey(item.career),
+        item,
+      ])
     );
 
-    const recommendations = parsed.recommendations
-      .filter(
-        (item: any) =>
-          item &&
-          typeof item.career === "string" &&
-          allowedCareers.has(item.career)
-      )
-      .map((item: any) => ({
-        career: item.career,
-        confidence:
-          typeof item.confidence === "number"
-            ? Math.max(0, Math.min(100, item.confidence))
-            : 0,
-        recommendedBy: Array.isArray(item.recommendedBy)
-          ? item.recommendedBy.filter(
-              (name: unknown) => typeof name === "string"
-            )
-          : recommendedBy[item.career] || [],
-        reason:
-          typeof item.reason === "string" ? item.reason : "",
-      }));
+    // Store valid AI results by normalized career name.
+    const aiRecommendations = new Map<
+      string,
+      {
+        career?: string;
+        confidence?: number;
+        recommendedBy?: string[];
+        reason?: string;
+      }
+    >();
+
+    for (const item of parsed.recommendations) {
+      if (
+        !item ||
+        typeof item !== "object" ||
+        typeof item.career !== "string"
+      ) {
+        continue;
+      }
+
+      const key = careerKey(item.career);
+
+      if (!allowedCareers.has(key) || aiRecommendations.has(key)) {
+        continue;
+      }
+
+      aiRecommendations.set(key, item);
+    }
+
+    // Build the final list from ALL source careers, not just the
+    // careers returned by the AI.
+    const recommendations = sortedCareers
+      .map((sourceCareer) => {
+        const aiCareer = aiRecommendations.get(
+          careerKey(sourceCareer.career)
+        );
+
+        const confidence =
+          typeof aiCareer?.confidence === "number" &&
+          Number.isFinite(aiCareer.confidence)
+            ? Math.max(0, Math.min(100, aiCareer.confidence))
+            : 0;
+
+        return {
+          career: sourceCareer.career,
+          confidence,
+          recommendedBy: sourceCareer.recommendedBy,
+          reason:
+            typeof aiCareer?.reason === "string"
+              ? aiCareer.reason.trim()
+              : "",
+        };
+      })
+      .sort((a, b) => b.confidence - a.confidence);
 
     return NextResponse.json({ recommendations });
   } catch (error) {

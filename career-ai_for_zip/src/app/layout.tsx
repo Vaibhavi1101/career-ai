@@ -1,5 +1,20 @@
+
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
+import { Roboto_Flex, PT_Sans } from "next/font/google";
+
+const robotoFlex = Roboto_Flex({
+  subsets: ["latin"],
+  variable: "--font-roboto-flex",
+  display: "swap",
+});
+
+const ptSans = PT_Sans({
+  subsets: ["latin"],
+  weight: ["400", "700"],
+  variable: "--font-pt-sans",
+  display: "swap",
+});
 
 export const metadata = {
   title: "CareerAI",
@@ -13,7 +28,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body>
+      <body className={`${robotoFlex.variable} ${ptSans.variable}`}>
         <ThemeProvider>
           {children}
         </ThemeProvider>

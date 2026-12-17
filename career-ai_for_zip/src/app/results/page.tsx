@@ -63,9 +63,10 @@ function ResultsContent() {
 
   const searchParams = useSearchParams();
   const reportId = searchParams.get("id");
+  const assessmentId = searchParams.get("assessmentId");
 
   useEffect(() => {
-    const runKey = reportId ?? "latest-or-pending";
+    const runKey = reportId ?? assessmentId ?? "latest-or-pending";
 
     if (startedRuns.current.has(runKey)) {
       return;
@@ -357,6 +358,45 @@ function ResultsContent() {
           return;
         }
 
+        // Generate or retrieve a report for a specific saved assessment.
+        if (assessmentId) {
+          const { data: assessmentRecord, error: assessmentError } =
+            await supabase
+              .from("assessments")
+              .select("*")
+              .eq("id", assessmentId)
+              .eq("user_id", user.id)
+              .single();
+
+          if (assessmentError || !assessmentRecord) {
+            throw new Error(
+              "We couldn't find that assessment in your account."
+            );
+          }
+
+          const savedAssessment = assessmentRecord as AssessmentRecord;
+
+          const { data: existingReport, error: existingReportError } =
+            await supabase
+              .from("reports")
+              .select("*")
+              .eq("assessment_id", savedAssessment.id)
+              .eq("user_id", user.id)
+              .maybeSingle();
+
+          if (existingReportError) throw existingReportError;
+
+          if (existingReport) {
+            setAssessment(savedAssessment);
+            setAiReport(existingReport.report as AssessmentReport);
+            await updateAggregatedProfile(user.id);
+          } else {
+            await generateAndSaveReport(user.id, savedAssessment);
+          }
+
+          return;
+        }
+
         const pendingValue = localStorage.getItem("pendingAssessment");
 
         if (pendingValue) {
@@ -491,7 +531,7 @@ function ResultsContent() {
 
     fetchAssessment();
 
-  }, [reportId, retryCount]);
+  }, [reportId, assessmentId, retryCount]);
 
   if (loading) {
 

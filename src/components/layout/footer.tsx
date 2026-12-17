@@ -1,159 +1,121 @@
-import Link from "next/link"
-import Image from "next/image"
 
-import {
-  FaInstagram,
-  FaLinkedin,
-  FaGithub,
-} from "react-icons/fa"
+import Link from "next/link";
+import Image from "next/image";
+import { FaInstagram, FaLinkedin, FaGithub } from "react-icons/fa";
+
+const currentYear = new Date().getFullYear();
+
+const linkClass =
+  "text-muted-foreground hover:text-blue-600 dark:hover:text-blue-400 transition-colors duration-200";
+
+const headingClass =
+  "font-heading font-bold text-xl text-foreground mb-6";
 
 export default function Footer() {
   return (
-    <footer className="bg-[#f5f5f7] border-t border-zinc-300">
-
-      <div className="max-w-7xl mx-auto px-8 py-16 grid lg:grid-cols-4 gap-14">
+    <footer className="bg-card border-t border-border text-card-foreground">
+      <div className="max-w-7xl mx-auto px-6 md:px-8 py-16 grid sm:grid-cols-2 lg:grid-cols-4 gap-12 lg:gap-14">
 
         {/* LOGO + ABOUT */}
         <div>
+          <Link href="/" aria-label="CareerAI Home">
+            <Image
+              src="/logo.png"
+              alt="CareerAI Logo"
+              width={180}
+              height={60}
+              className="object-contain"
+            />
+          </Link>
 
-          <Image
-            src="/logo.png"
-            alt="CareerAI Logo"
-            width={180}
-            height={60}
-            className="object-contain"
-          />
-
-          <p className="text-zinc-600 mt-6 leading-relaxed text-lg">
-            AI-powered career guidance for students.
-            Discover your perfect path with personalized assessments.
+          <p className="text-muted-foreground mt-6 leading-relaxed">
+            AI-powered career guidance for students. Discover your
+            potential through personalized assessments and career
+            exploration.
           </p>
 
-          {/* SOCIALS */}
-          <div className="flex gap-5 mt-6">
-
-            <a
-              href="https://instagram.com"
-              target="_blank"
-              className="text-zinc-600 hover:text-pink-500 transition duration-300"
-            >
-              <FaInstagram size={22} />
-            </a>
-
-            <a
-              href="https://linkedin.com"
-              target="_blank"
-              className="text-zinc-600 hover:text-blue-600 transition duration-300"
-            >
-              <FaLinkedin size={22} />
-            </a>
-
-            <a
-              href="https://youtube.com"
-              target="_blank"
-              className="text-zinc-600 hover:text-red-500 transition duration-300"
-            >
-              <FaGithub size={22} />
-            </a>
-
+          {/* SOCIAL LINKS — add verified CareerAI profile URLs before launch */}
+          <div className="flex gap-5 mt-6 text-muted-foreground">
+            <span title="Instagram profile coming soon">
+              <FaInstagram size={21} />
+            </span>
+            <span title="LinkedIn profile coming soon">
+              <FaLinkedin size={21} />
+            </span>
+            <span title="GitHub profile coming soon">
+              <FaGithub size={21} />
+            </span>
           </div>
-
         </div>
 
         {/* QUICK LINKS */}
         <div>
+          <h4 className={headingClass}>Quick Links</h4>
 
-          <h4 className="font-bold text-2xl mb-6">
-            Quick Links
-          </h4>
-
-          <ul className="space-y-5 text-zinc-600 text-lg">
-
+          <ul className="space-y-4">
             <li>
-              <Link href="/" className="hover:text-black transition">
-                Home
-              </Link>
+              <Link href="/" className={linkClass}>Home</Link>
             </li>
-
             <li>
-              <Link href="/explore" className="hover:text-black transition">
+              <Link href="/explore" className={linkClass}>
                 Explore Tests
               </Link>
             </li>
-
             <li>
-              <Link href="/about" className="hover:text-black transition">
+              <Link href="/about" className={linkClass}>
                 About Us
               </Link>
             </li>
-
           </ul>
-
         </div>
 
         {/* LEGAL */}
         <div>
+          <h4 className={headingClass}>Legal & Support</h4>
 
-          <h4 className="font-bold text-2xl mb-6">
-            Legal
-          </h4>
-
-          <ul className="space-y-5 text-zinc-600 text-lg">
-
+          <ul className="space-y-4">
             <li>
-              <Link href="/faqs" className="hover:text-black transition">
-                FAQs
-              </Link>
+              <Link href="/faqs" className={linkClass}>FAQs</Link>
             </li>
-
             <li>
-              <Link href="/privacy-policy" className="hover:text-black transition">
+              <Link href="/privacy-policy" className={linkClass}>
                 Privacy Policy
               </Link>
             </li>
-
             <li>
-              <Link href="/terms-and-conditions" className="hover:text-black transition">
+              <Link href="/terms-and-conditions" className={linkClass}>
                 Terms & Conditions
               </Link>
             </li>
-
           </ul>
-
         </div>
 
         {/* CONTACT */}
         <div>
+          <h4 className={headingClass}>Contact Us</h4>
 
-          <h4 className="font-bold text-2xl mb-6">
-            Contact Us
-          </h4>
+          <p className="mt-4 text-muted-foreground">
+            Contact information coming soon.
+          </p>
 
-          <ul className="space-y-5 text-zinc-600 text-lg">
-
-            <li>
-              support@careerai.com
-            </li>
-
-            <li>
-              +91 XXXXX XXXXX
-            </li>
-
-            <li>
-              +91 XYXYX XYXYX
-            </li>
-
-          </ul>
-
+          <p className="mt-3 text-sm text-muted-foreground">
+            Additional contact information will be published here.
+          </p>
         </div>
-
       </div>
 
       {/* COPYRIGHT */}
-      <div className="border-t border-zinc-300 py-8 text-center text-zinc-500 text-lg">
-        © 2025 CareerAI. All Rights Reserved.
-      </div>
+      <div className="border-t border-border px-6 py-7 text-center">
+        <p className="text-sm text-muted-foreground">
+          © {currentYear} CareerAI. All Rights Reserved.
+        </p>
 
+        <div className="flex justify-center gap-2 mt-3">
+          <span className="h-1.5 w-8 rounded-full bg-blue-500" />
+          <span className="h-1.5 w-8 rounded-full bg-emerald-500" />
+          <span className="h-1.5 w-8 rounded-full bg-violet-500" />
+        </div>
+      </div>
     </footer>
-  )
+  );
 }

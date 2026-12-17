@@ -1,3 +1,4 @@
+
 "use client";
 
 import { ThemeProvider as NextThemesProvider } from "next-themes";
@@ -10,8 +11,9 @@ export function ThemeProvider({
   return (
     <NextThemesProvider
       attribute="class"
-      defaultTheme="dark"
+      defaultTheme="light"
       enableSystem={false}
+      enableColorScheme
     >
       {children}
     </NextThemesProvider>

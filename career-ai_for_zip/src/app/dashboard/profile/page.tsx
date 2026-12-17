@@ -1,10 +1,9 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-
+import { Button } from "@/components/ui/button";
 import {
   User,
   GraduationCap,
@@ -12,6 +11,8 @@ import {
   Pencil,
   Save,
   X,
+  Sparkles,
+  RefreshCw,
 } from "lucide-react";
 
 type ProfileData = {
@@ -223,255 +224,303 @@ export default function ProfilePage() {
     (fields.filter(Boolean).length / fields.length) * 100
   );
 
+  const inputClass =
+    "w-full rounded-xl border border-input bg-background px-4 py-3 font-sans text-foreground transition-colors placeholder:text-muted-foreground hover:border-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30";
+
+  const cardClass =
+    "rounded-3xl border border-border bg-card p-6 shadow-[0_2px_12px_rgba(30,41,59,0.06)] transition-colors duration-300 dark:shadow-[0_4px_16px_rgba(0,0,0,0.12)] sm:p-8";
+
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <p className="text-zinc-500 text-lg">
-          Loading profile...
-        </p>
+      <div className="flex min-h-screen items-center justify-center bg-background px-6">
+        <div className="text-center">
+          <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-blue-500/20 border-t-blue-600 dark:border-t-blue-400" />
+          <p className="mt-5 font-sans text-base text-muted-foreground">
+            Loading profile...
+          </p>
+        </div>
       </div>
     );
   }
 
   if (errorMessage && !profile.id) {
     return (
-      <div className="max-w-3xl mx-auto px-6 py-20 text-center">
-        <p role="alert" className="text-red-600">
+      <div className="mx-auto max-w-3xl bg-background px-6 py-20 text-center">
+        <p role="alert" className="font-sans text-red-600 dark:text-red-400">
           {errorMessage}
         </p>
-        <button
+
+        <Button
           onClick={() => window.location.reload()}
-          className="mt-6 px-6 py-3 rounded-xl bg-indigo-600 text-white font-semibold"
+          className="mt-6"
         >
+          <RefreshCw className="h-4 w-4" />
           Try Again
-        </button>
+        </Button>
       </div>
     );
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-6 py-10">
+    <div className="min-h-screen bg-background px-5 py-8 text-foreground transition-colors duration-300 sm:px-8 md:px-10 md:py-10">
+      <div className="mx-auto max-w-6xl">
 
-      {/* HEADER */}
-      <div className="bg-white rounded-[32px] border border-zinc-200 shadow-sm p-8">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-          <div className="flex items-center gap-6">
-            <div className="w-24 h-24 rounded-full bg-gradient-to-r from-indigo-400 to-violet-400 flex items-center justify-center text-white text-3xl font-bold shadow-lg">
-              {initials}
+        {/* HEADER */}
+        <section className={cardClass}>
+          <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+            <div className="flex min-w-0 flex-col items-start gap-5 sm:flex-row sm:items-center sm:gap-6">
+              <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#087568_24%,#5B21B6_100%)] text-2xl font-bold text-white shadow-lg shadow-blue-500/15 sm:h-24 sm:w-24 sm:text-3xl">
+                {initials}
+              </div>
+
+              <div className="min-w-0 w-full">
+                {isEditing ? (
+                  <input
+                    value={draft.full_name}
+                    onChange={(e) =>
+                      updateDraft("full_name", e.target.value)
+                    }
+                    maxLength={100}
+                    aria-label="Full name"
+                    className={`${inputClass} font-heading text-2xl font-bold sm:text-3xl`}
+                  />
+                ) : (
+                  <h1 className="break-words font-heading text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+                    {profile.full_name || "Your Name"}
+                  </h1>
+                )}
+
+                <p className="mt-2 break-all font-sans text-sm text-muted-foreground sm:text-base">
+                  {email}
+                </p>
+              </div>
+            </div>
+
+            {!isEditing ? (
+              <Button
+                onClick={startEditing}
+                variant="outline"
+                size="icon-lg"
+                aria-label="Edit profile"
+                className="shrink-0"
+              >
+                <Pencil className="h-5 w-5" />
+              </Button>
+            ) : (
+              <div className="flex shrink-0 gap-3">
+                <Button
+                  onClick={cancelEditing}
+                  disabled={saving}
+                  variant="outline"
+                  size="icon-lg"
+                  aria-label="Cancel editing"
+                >
+                  <X className="h-5 w-5" />
+                </Button>
+
+                <Button
+                  onClick={saveProfile}
+                  disabled={saving}
+                  variant="primary"
+                  size="icon-lg"
+                  aria-label="Save profile"
+                >
+                  <Save className="h-5 w-5" />
+                </Button>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* FEEDBACK */}
+        {errorMessage && (
+          <div
+            role="alert"
+            className="mt-6 rounded-2xl border border-red-500/20 bg-red-500/10 px-6 py-4 font-sans text-sm text-red-700 dark:text-red-300"
+          >
+            {errorMessage}
+          </div>
+        )}
+
+        {successMessage && (
+          <div
+            role="status"
+            className="mt-6 rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-6 py-4 font-sans text-sm text-emerald-700 dark:text-emerald-300"
+          >
+            {successMessage}
+          </div>
+        )}
+
+        {/* PROFILE COMPLETION */}
+        <section className={`${cardClass} mt-6`}>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-heading text-lg font-bold text-foreground">
+                Profile Completion
+              </h2>
+              <p className="mt-1 font-sans text-sm text-muted-foreground">
+                Complete your details to strengthen your career profile.
+              </p>
+            </div>
+
+            <span className="font-heading text-xl font-bold text-blue-600 dark:text-blue-400">
+              {completion}%
+            </span>
+          </div>
+
+          <div className="h-3 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-blue-600 via-emerald-500 to-violet-600 transition-[width] duration-700 ease-out"
+              style={{ width: `${completion}%` }}
+            />
+          </div>
+        </section>
+
+        {/* ABOUT ME */}
+        <section className={`${cardClass} mt-6`}>
+          <div className="mb-5 flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10">
+              <User className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+            </div>
+
+            <h2 className="font-heading text-xl font-bold text-foreground">
+              About Me
+            </h2>
+          </div>
+
+          {isEditing ? (
+            <textarea
+              value={draft.bio}
+              onChange={(e) => updateDraft("bio", e.target.value)}
+              rows={5}
+              maxLength={1000}
+              className={`${inputClass} min-h-32 resize-y`}
+              placeholder="Tell CareerAI a little about yourself..."
+            />
+          ) : (
+            <p className="whitespace-pre-wrap font-sans leading-7 text-muted-foreground">
+              {profile.bio || "Tell CareerAI a little about yourself."}
+            </p>
+          )}
+        </section>
+
+        {/* ACADEMIC INFORMATION */}
+        <section className={`${cardClass} mt-6`}>
+          <div className="mb-6 flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10">
+              <GraduationCap className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+            </div>
+
+            <h2 className="font-heading text-xl font-bold text-foreground">
+              Academic Information
+            </h2>
+          </div>
+
+          <div className="grid gap-7 sm:grid-cols-2 sm:gap-8">
+            <div>
+              <label className="mb-2 block font-sans text-sm font-medium text-muted-foreground">
+                Grade
+              </label>
+
+              {isEditing ? (
+                <input
+                  value={draft.grade}
+                  onChange={(e) => updateDraft("grade", e.target.value)}
+                  maxLength={50}
+                  className={inputClass}
+                />
+              ) : (
+                <p className="font-sans font-medium text-foreground">
+                  {profile.grade || "Not specified"}
+                </p>
+              )}
             </div>
 
             <div>
+              <label className="mb-2 block font-sans text-sm font-medium text-muted-foreground">
+                Stream
+              </label>
+
               {isEditing ? (
                 <input
-                  value={draft.full_name}
-                  onChange={(e) =>
-                    updateDraft("full_name", e.target.value)
-                  }
+                  value={draft.stream}
+                  onChange={(e) => updateDraft("stream", e.target.value)}
                   maxLength={100}
-                  aria-label="Full name"
-                  className="text-3xl font-bold border text-zinc-700 border-zinc-200 rounded-xl px-4 py-2 w-full focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className={inputClass}
                 />
               ) : (
-                <h1 className="text-3xl font-bold text-zinc-900">
-                  {profile.full_name || "Your Name"}
-                </h1>
+                <p className="font-sans font-medium text-foreground">
+                  {profile.stream || "Not specified"}
+                </p>
               )}
-
-              <p className="text-zinc-500 mt-2">{email}</p>
             </div>
           </div>
+        </section>
 
-          {!isEditing ? (
-            <button
-              onClick={startEditing}
-              aria-label="Edit profile"
-              className="w-12 h-12 rounded-xl bg-zinc-100 hover:bg-zinc-200 transition flex items-center justify-center"
-            >
-              <Pencil className="w-5 h-5 text-zinc-500" />
-            </button>
-          ) : (
-            <div className="flex gap-3">
-              <button
-                onClick={cancelEditing}
-                disabled={saving}
-                aria-label="Cancel editing"
-                className="w-12 h-12 rounded-xl border border-zinc-200 hover:bg-zinc-100 transition flex items-center justify-center disabled:opacity-50"
-              >
-                <X className="w-5 h-5 text-zinc-500" />
-              </button>
-
-              <button
-                onClick={saveProfile}
-                disabled={saving}
-                aria-label="Save profile"
-                className="w-12 h-12 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 transition flex items-center justify-center disabled:opacity-50"
-              >
-                <Save className="w-5 h-5" />
-              </button>
+        {/* CAREER INFORMATION */}
+        <section className={`${cardClass} mt-6`}>
+          <div className="mb-6 flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/10">
+              <Briefcase className="h-5 w-5 text-violet-600 dark:text-violet-400" />
             </div>
-          )}
-        </div>
-      </div>
 
-      {/* FEEDBACK */}
-      {errorMessage && (
-        <div
-          role="alert"
-          className="mt-6 rounded-2xl border border-red-200 bg-red-50 px-6 py-4 text-red-700"
-        >
-          {errorMessage}
-        </div>
-      )}
+            <h2 className="font-heading text-xl font-bold text-foreground">
+              Career Information
+            </h2>
+          </div>
 
-      {successMessage && (
-        <div
-          role="status"
-          className="mt-6 rounded-2xl border border-green-200 bg-green-50 px-6 py-4 text-green-700"
-        >
-          {successMessage}
-        </div>
-      )}
+          <div className="grid gap-7 sm:grid-cols-2 sm:gap-8">
+            <div>
+              <label className="mb-2 block font-sans text-sm font-medium text-muted-foreground">
+                Career Goal
+              </label>
 
-      {/* PROFILE COMPLETION */}
-      <div className="mt-6 bg-white rounded-[32px] border border-zinc-200 shadow-sm p-8">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg text-zinc-600 font-semibold">
-            Profile Completion
-          </h2>
+              {isEditing ? (
+                <input
+                  value={draft.career_goal}
+                  onChange={(e) =>
+                    updateDraft("career_goal", e.target.value)
+                  }
+                  maxLength={200}
+                  className={inputClass}
+                />
+              ) : (
+                <p className="font-sans font-medium text-foreground">
+                  {profile.career_goal || "Not specified"}
+                </p>
+              )}
+            </div>
 
-          <span className="text-indigo-600 font-bold text-lg">
-            {completion}%
-          </span>
-        </div>
+            <div>
+              <label className="mb-2 block font-sans text-sm font-medium text-muted-foreground">
+                Selected Career
+              </label>
 
-        <div className="w-full h-3 bg-zinc-200 rounded-full overflow-hidden">
-          <div
-            className="h-full bg-gradient-to-r from-indigo-500 to-violet-600 transition-all duration-500"
-            style={{ width: `${completion}%` }}
-          />
-        </div>
-      </div>
+              <p className="font-sans font-medium text-foreground">
+                {profile.selected_career || "Not selected yet"}
+              </p>
 
-      {/* BIO */}
-      <div className="mt-6 bg-white rounded-[32px] border border-zinc-200 shadow-sm p-8">
-        <div className="flex items-center gap-3 mb-5">
-          <User className="w-5 h-5 text-indigo-600" />
+              <Button
+                type="button"
+                onClick={() => router.push("/dashboard/career-explorer")}
+                variant="link"
+                className="mt-3 px-0"
+              >
+                Change through Career Explorer
+              </Button>
+            </div>
+          </div>
+        </section>
 
-          <h2 className="text-lg text-gray-600 font-semibold">
-            About Me
-          </h2>
-        </div>
-
-        {isEditing ? (
-          <textarea
-            value={draft.bio}
-            onChange={(e) => updateDraft("bio", e.target.value)}
-            rows={5}
-            maxLength={1000}
-            className="w-full text-zinc-800 border border-zinc-200 rounded-2xl p-4 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          />
-        ) : (
-          <p className="text-zinc-600 leading-relaxed whitespace-pre-wrap">
-            {profile.bio || "Tell CareerAI a little about yourself."}
+        {/* PROFILE INSIGHT */}
+        <div className="mt-6 flex items-start gap-3 rounded-2xl border border-blue-500/15 bg-gradient-to-r from-blue-500/5 via-emerald-500/5 to-violet-500/5 p-5">
+          <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-violet-500" />
+          <p className="font-sans text-sm leading-6 text-muted-foreground">
+            Your profile helps CareerAI personalize career recommendations
+            and keep your Career Journey aligned with your goals.
           </p>
-        )}
-      </div>
-
-      {/* ACADEMIC INFO */}
-      <div className="mt-6 bg-white rounded-[32px] border border-zinc-200 shadow-sm p-8">
-        <div className="flex items-center gap-3 mb-6">
-          <GraduationCap className="w-5 h-5 text-indigo-600" />
-
-          <h2 className="text-lg text-zinc-600 font-semibold">
-            Academic Information
-          </h2>
-        </div>
-
-        <div className="grid md:grid-cols-2 gap-8">
-          <div>
-            <p className="text-sm text-zinc-500 mb-2">Grade</p>
-
-            {isEditing ? (
-              <input
-                value={draft.grade}
-                onChange={(e) => updateDraft("grade", e.target.value)}
-                maxLength={50}
-                className="w-full text-zinc-800 border border-zinc-200 rounded-xl p-3 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-              />
-            ) : (
-              <p className="font-medium text-zinc-800">
-                {profile.grade || "Not specified"}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <p className="text-sm text-zinc-500 mb-2">Stream</p>
-
-            {isEditing ? (
-              <input
-                value={draft.stream}
-                onChange={(e) => updateDraft("stream", e.target.value)}
-                maxLength={100}
-                className="w-full text-zinc-800 border border-zinc-200 rounded-xl p-3 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-              />
-            ) : (
-              <p className="font-medium text-zinc-800">
-                {profile.stream || "Not specified"}
-              </p>
-            )}
-          </div>
         </div>
       </div>
-
-      {/* CAREER INFO */}
-      <div className="mt-6 bg-white rounded-[32px] border border-zinc-200 shadow-sm p-8">
-        <div className="flex items-center gap-3 mb-6">
-          <Briefcase className="w-5 h-5 text-indigo-600" />
-
-          <h2 className="text-lg text-zinc-600 font-semibold">
-            Career Information
-          </h2>
-        </div>
-
-        <div className="grid md:grid-cols-2 gap-8">
-          <div>
-            <p className="text-sm text-zinc-500 mb-2">Career Goal</p>
-
-            {isEditing ? (
-              <input
-                value={draft.career_goal}
-                onChange={(e) =>
-                  updateDraft("career_goal", e.target.value)
-                }
-                maxLength={200}
-                className="w-full text-zinc-800 border border-zinc-200 rounded-xl p-3 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-              />
-            ) : (
-              <p className="font-medium text-zinc-800">
-                {profile.career_goal || "Not specified"}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <p className="text-sm text-zinc-500 mb-2">Selected Career</p>
-
-            <p className="font-medium text-zinc-800">
-              {profile.selected_career || "Not selected yet"}
-            </p>
-
-            <button
-              type="button"
-              onClick={() => router.push("/dashboard/career-explorer")}
-              className="mt-3 text-sm font-semibold text-indigo-600 hover:underline"
-            >
-              Change through Career Explorer
-            </button>
-          </div>
-        </div>
-      </div>
-
     </div>
   );
 }
